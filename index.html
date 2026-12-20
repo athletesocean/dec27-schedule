@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sign up — Sunday, December 27</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #fff; --ink: #1f2328; --muted: #6b7280;
+    --line: #e5e1d8; --accent: #2f6f5e; --accent-soft: #e4f0ec;
+    --booked: #fdf3e3; --booked-line: #e9c98f; --err: #b42318;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 32px 16px; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  .wrap { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 14px; }
+  .summary { display: flex; justify-content: space-between; margin: 16px 0; font-size: 14px; color: var(--muted); }
+  .summary strong { color: var(--ink); }
+  .notice { padding: 10px 14px; border-radius: 8px; font-size: 14px; margin-bottom: 12px; display: none; }
+  .notice.show { display: block; }
+  .notice.error { background: #fdecea; color: var(--err); }
+  .notice.info { background: var(--accent-soft); color: var(--accent); }
+  .slots { display: flex; flex-direction: column; gap: 8px; }
+  .slot { background: var(--card); border: 1px solid var(--line); border-radius: 10px; transition: border-color .15s, background .15s; }
+  .slot-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; cursor: pointer; user-select: none; }
+  .time { font-weight: 600; font-variant-numeric: tabular-nums; }
+  .status { font-size: 14px; color: var(--muted); }
+  .slot.booked { background: var(--booked); border-color: var(--booked-line); }
+  .slot.booked .status { color: var(--ink); font-weight: 500; }
+  .slot.open { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .editor { display: none; padding: 0 16px 14px; gap: 8px; align-items: center; }
+  .slot.open .editor { display: flex; }
+  .editor input { flex: 1; padding: 10px 12px; font-size: 15px; border: 1px solid var(--line); border-radius: 8px; outline: none; }
+  .editor input:focus { border-color: var(--accent); }
+  .editor .msg { flex: 1; font-size: 14px; color: var(--muted); }
+  .editor button { padding: 10px 14px; font-size: 14px; border-radius: 8px; border: 1px solid var(--line); background: #fff; cursor: pointer; }
+  .editor button.save { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .editor button.clear { color: var(--err); }
+  .editor button:disabled { opacity: .5; cursor: default; }
+  .loading .slots { opacity: .5; pointer-events: none; }
+</style>
+</head>
+<body class="loading">
+<div class="wrap">
+  <h1>Sunday, December 27, 2026</h1>
+  <div class="sub">11:00 AM – 4:00 PM EST · 20-minute slots · click an open slot to add your name</div>
+
+  <div class="summary">
+    <span><strong id="bookedCount">0</strong> of <span id="totalCount">0</span> slots booked</span>
+    <span id="sync">Loading…</span>
+  </div>
+  <div class="notice" id="notice"></div>
+  <div class="slots" id="slots"></div>
+</div>
+
+<script>
+  // Paste the Apps Script web app URL (ends in /exec) here.
+  const API_URL = "";
+
+  const START = 11 * 60, END = 16 * 60, STEP = 20;
+  let bookings = {};
+  const slotEls = {};
+
+  const $ = id => document.getElementById(id);
+  const fmt = m => {
+    const h = Math.floor(m / 60), min = m % 60;
+    return `${((h + 11) % 12) + 1}:${String(min).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+  };
+  function notice(text, kind = "error") {
+    const n = $("notice");
+    n.textContent = text || "";
+    n.className = "notice" + (text ? ` show ${kind}` : "");
+  }
+
+  async function api(body) {
+    const res = body
+      ? await fetch(API_URL, { method: "POST", body: JSON.stringify(body) }) // text/plain avoids CORS preflight
+      : await fetch(API_URL + "?t=" + Date.now());
+    if (!res.ok) throw new Error("Server error " + res.status);
+    const data = await res.json();
+    if (data.bookings) bookings = data.bookings;
+    renderAll();
+    if (!data.ok) throw new Error(data.error || "Something went wrong");
+    return data;
+  }
+
+  function renderSlot(key) {
+    const el = slotEls[key];
+    const name = bookings[key];
+    el.classList.toggle("booked", !!name);
+    el.querySelector(".status").textContent = name || "Available";
+    el.querySelector("input").style.display = name ? "none" : "";
+    el.querySelector(".save").style.display = name ? "none" : "";
+    el.querySelector(".msg").style.display = name ? "" : "none";
+    el.querySelector(".msg").textContent = name ? `Booked by ${name}` : "";
+    el.querySelector(".clear").style.display = name ? "" : "none";
+  }
+  function renderAll() {
+    Object.keys(slotEls).forEach(renderSlot);
+    $("bookedCount").textContent = Object.keys(slotEls).filter(k => bookings[k]).length;
+  }
+  function closeAll() {
+    document.querySelectorAll(".slot.open").forEach(s => s.classList.remove("open"));
+  }
+  function setBusy(el, busy) {
+    el.querySelectorAll("button, input").forEach(b => (b.disabled = busy));
+  }
+
+  for (let m = START; m < END; m += STEP) {
+    const key = String(m);
+    const el = document.createElement("div");
+    el.className = "slot";
+    el.innerHTML = `
+      <div class="slot-head">
+        <span class="time">${fmt(m)} – ${fmt(m + STEP)}</span>
+        <span class="status">Available</span>
+      </div>
+      <div class="editor">
+        <input type="text" placeholder="Your name" maxlength="60">
+        <span class="msg"></span>
+        <button class="save">Book</button>
+        <button class="clear">Remove</button>
+      </div>`;
+    slotEls[key] = el;
+    const input = el.querySelector("input");
+
+    el.querySelector(".slot-head").addEventListener("click", () => {
+      const opening = !el.classList.contains("open");
+      closeAll();
+      notice("");
+      if (opening) {
+        el.classList.add("open");
+        input.value = "";
+        if (!bookings[key]) input.focus();
+      }
+    });
+
+    const book = async () => {
+      const name = input.value.trim();
+      if (!name) return input.focus();
+      setBusy(el, true);
+      try {
+        await api({ action: "book", slot: m, name });
+        closeAll();
+        notice(`You're booked for ${fmt(m)}, ${name}.`, "info");
+      } catch (e) { notice(e.message); }
+      finally { setBusy(el, false); }
+    };
+    el.querySelector(".save").addEventListener("click", book);
+    input.addEventListener("keydown", e => {
+      if (e.key === "Enter") book();
+      if (e.key === "Escape") closeAll();
+    });
+    el.querySelector(".clear").addEventListener("click", async () => {
+      if (!confirm(`Remove ${bookings[key]} from ${fmt(m)}?`)) return;
+      setBusy(el, true);
+      try { await api({ action: "clear", slot: m }); closeAll(); notice(""); }
+      catch (e) { notice(e.message); }
+      finally { setBusy(el, false); }
+    });
+
+    $("slots").appendChild(el);
+  }
+  $("totalCount").textContent = Object.keys(slotEls).length;
+
+  async function refresh() {
+    try {
+      await api();
+      $("sync").textContent = "Updated " + new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    } catch (e) {
+      $("sync").textContent = "Couldn't refresh";
+    } finally {
+      document.body.classList.remove("loading");
+    }
+  }
+
+  if (!API_URL) {
+    document.body.classList.remove("loading");
+    $("sync").textContent = "";
+    notice("Sign-ups aren't open yet. Check back soon.");
+    document.querySelectorAll("#slots button, #slots input").forEach(b => (b.disabled = true));
+  } else {
+    refresh();
+    setInterval(() => { if (!document.querySelector(".slot.open")) refresh(); }, 20000);
+  }
+</script>
+</body>
+</html>
